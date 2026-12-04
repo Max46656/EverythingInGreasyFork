@@ -15,7 +15,7 @@
 // @supportURL   https://github.com/Max46656/EverythingInGreasyFork/issues/new?template=bug_report.yml&labels=bug,userscript&title=%5B%E6%89%8B%E6%A9%9F%E7%89%88%E7%B6%B2%E5%9D%80%E9%87%8D%E6%96%B0%E5%B0%8E%E5%90%91%E5%88%B0%E9%9B%BB%E8%85%A6%E7%89%88%5D%20%E5%95%8F%E9%A1%8C%E5%9B%9E%E5%A0%B1
 // @license      MPL2.0
 //
-// @version      2.0.1
+// @version      2.0.2
 // @match        *://*/*
 // @icon         https://cdn-icons-png.flaticon.com/512/3559/3559356.png
 // @grant        GM_xmlhttpRequest
@@ -128,9 +128,7 @@ class DesktopSwitcherUI {
                 save: "儲存",
                 delete: "刪除",
                 invalidRegex: "無效的正則表達式",
-                missingFields: "請填寫完整的比對模式與替換字串",
-                ruleSaved: "規則已儲存。",
-                blacklistUpdated: "黑名單已更新。"
+                missingFields: "請填寫完整的比對模式與替換字串"
             },
             "en": {
                 title: "Desktop Redirect Settings",
@@ -150,9 +148,7 @@ class DesktopSwitcherUI {
                 save: "Save",
                 delete: "Delete",
                 invalidRegex: "Invalid regular expression",
-                missingFields: "Please enter both match pattern and replacement string",
-                ruleSaved: "Rule saved.",
-                blacklistUpdated: "Blacklist updated."
+                missingFields: "Please enter both match pattern and replacement string"
             }
         };
     }
@@ -373,7 +369,7 @@ class DesktopSwitcherUI {
             matchInput.value = "";
             replaceInput.value = "";
             this.renderRules();
-            this.switcher.switch2Desktop();
+            this.switcher.evaluateRoute();
         });
     }
 
@@ -450,7 +446,7 @@ class DesktopSwitcherUI {
                     replace: replaceVal
                 });
                 this.renderRules();
-                this.switcher.switch2Desktop();
+                this.switcher.evaluateRoute();
             });
 
             document.getElementById(`dsDeleteRule${index}`).addEventListener("click", () => {
@@ -468,6 +464,10 @@ class DesktopSwitcher {
         this.ruleManager = new SwitcherRuleManager();
         this.ui = new DesktopSwitcherUI(this, this.ruleManager);
 
+        this.activeRouteRule = null;
+        this.checkToken = 0;
+        this.lastCheckedUrl = "";
+
         this.mobilePatterns = [
             { match: /:\/\/m\./, replace: "://" },
             { match: /\/m\//, replace: "/" },
@@ -481,8 +481,6 @@ class DesktopSwitcher {
         ];
 
         this.registerMenu();
-        this.setupDynamicRouteListener();
-        this.switch2Desktop();
     }
 
     syncLocationState() {
@@ -490,25 +488,19 @@ class DesktopSwitcher {
         this.hostname = window.location.hostname;
     }
 
-    setupDynamicRouteListener() {
-        if (typeof DynamicRouteHandler !== "function") {
-            console.warn(`${GM_info?.script?.name || "DesktopSwitcher"}: DynamicRouteHandler 未載入`);
-            return;
+    resetRouteCheck(nextRule = null) {
+        this.checkToken += 1;
+        this.activeRouteRule = nextRule;
+        this.lastCheckedUrl = "";
+        this.syncLocationState();
+    }
+
+    evaluateRoute(routeRule = null) {
+        this.syncLocationState();
+        if (routeRule !== null) {
+            this.activeRouteRule = routeRule;
         }
-
-        const routeHandler = new DynamicRouteHandler({
-            matchPatterns: [/.*/],
-            onEnter: () => {
-                this.syncLocationState();
-                this.switch2Desktop();
-            },
-            onLeave: () => {
-                this.syncLocationState();
-            },
-            debug: false
-        });
-
-        routeHandler.start();
+        this.switch2Desktop();
     }
 
     registerMenu() {
@@ -608,11 +600,28 @@ class DesktopSwitcher {
         return new RegExp(rawMatch);
     }
 
+    applyPatternList(targetUrl, patterns) {
+        let resultUrl = targetUrl;
+        for (const pattern of patterns) {
+            const regex = this.compileMatchPattern(pattern.match);
+            if (regex && regex.test(resultUrl)) {
+                console.log(`符合路由/手機版模式: ${regex}`);
+                resultUrl = resultUrl.replace(regex, pattern.replace);
+            }
+        }
+        return resultUrl;
+    }
+
     getDesktopUrl() {
         this.syncLocationState();
         let tempUrl = this.url;
-        const customPattern = this.ruleManager.getCustomRule(this.hostname);
 
+        if (this.activeRouteRule && Array.isArray(this.activeRouteRule.transforms)) {
+            tempUrl = this.applyPatternList(tempUrl, this.activeRouteRule.transforms);
+            if (tempUrl !== this.url) return tempUrl;
+        }
+
+        const customPattern = this.ruleManager.getCustomRule(this.hostname);
         if (customPattern) {
             console.log(`應用自訂規則於: ${this.hostname}, match=${customPattern.match}`);
             try {
@@ -625,13 +634,9 @@ class DesktopSwitcher {
                 console.error(`應用自訂規則失敗: ${error.message}`);
             }
         } else {
-            for (const pattern of this.mobilePatterns) {
-                if (pattern.match.test(tempUrl)) {
-                    console.log(`檢測到手機版模式: ${pattern.match}`);
-                    tempUrl = tempUrl.replace(pattern.match, pattern.replace);
-                }
-            }
+            tempUrl = this.applyPatternList(tempUrl, this.mobilePatterns);
         }
+
         return tempUrl !== this.url ? tempUrl : null;
     }
 
@@ -641,8 +646,17 @@ class DesktopSwitcher {
             return;
         }
 
+        const routeKey = `${this.activeRouteRule?.name || "default"}::${this.url}`;
+        if (this.lastCheckedUrl === routeKey) {
+            return;
+        }
+        this.lastCheckedUrl = routeKey;
+
+        const currentToken = ++this.checkToken;
         const desktopUrl = this.getDesktopUrl();
         if (desktopUrl === null) return;
+
+        const isStale = () => currentToken !== this.checkToken;
 
         console.log(`嘗試解析 canonical tag: ${this.url}`);
         GM_xmlhttpRequest({
@@ -650,6 +664,7 @@ class DesktopSwitcher {
             url: this.url,
             timeout: 3000,
             onload: (response) => {
+                if (isStale()) return;
                 if (response.status >= 200 && response.status < 400) {
                     const parser = new DOMParser();
                     const doc = parser.parseFromString(response.responseText, "text/html");
@@ -676,20 +691,24 @@ class DesktopSwitcher {
                 tryPatternMatch();
             },
             onerror: () => {
+                if (isStale()) return;
                 console.error(`網絡錯誤: ${this.url}`);
                 tryPatternMatch();
             },
             ontimeout: () => {
+                if (isStale()) return;
                 console.error(`請求超時: ${this.url}`);
                 tryPatternMatch();
             }
         });
 
         const tryPatternMatch = () => {
+            if (isStale()) return;
             console.log(`嘗試切換到電腦版網址: ${desktopUrl}`);
             this.checkDesktopUrl(
                 desktopUrl,
                 (finalUrl, finalHostname) => {
+                    if (isStale()) return;
                     if (this.ruleManager.isBlacklisted(finalHostname)) {
                         console.warn(`阻止重新導向，黑名單域名: ${finalHostname}`);
                         return;
@@ -698,6 +717,7 @@ class DesktopSwitcher {
                     window.location.replace(finalUrl);
                 },
                 (errorMessage) => {
+                    if (isStale()) return;
                     console.error(`無法切換到電腦版: ${errorMessage}`);
                 }
             );
@@ -705,4 +725,26 @@ class DesktopSwitcher {
     }
 }
 
-new DesktopSwitcher();
+const desktopSwitcher = new DesktopSwitcher();
+
+const routeHandler = new DynamicRouteHandler({
+    matchPatterns: [/.*/],
+    onEnter: () => {
+        desktopSwitcher.evaluateRoute({
+            name: "default-spa-route",
+            transforms: []
+        });
+    },
+    onLeave: () => {
+        desktopSwitcher.resetRouteCheck();
+    },
+    onRefresh: () => {
+        desktopSwitcher.evaluateRoute({
+            name: "default-spa-route",
+            transforms: []
+        });
+    },
+    debug: false
+});
+
+routeHandler.start();
