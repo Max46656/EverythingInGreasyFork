@@ -11,7 +11,7 @@
 // @namespace   https://github.com/Max46656/EverythingInGreasyFork/tree/main/%E7%9C%81%E5%8A%9B/Twitter%20Media%20Eagle%20Downloader
 // @supportURL  https://github.com/Max46656/EverythingInGreasyFork/issues/new?assignees=&labels=bug%2Cuserscript&projects=&template=bug_report.yml&title=[Twitter 媒體Eagle保存] 問題回報-v2.3.0
 //
-// @version     2.5.6
+// @version     2.5.10
 // @match       https://twitter.com/*
 // @match       https://x.com/*
 // @match       https://mobile.twitter.com/*
@@ -52,21 +52,25 @@ const TMD = (function() {
             observer.observe(document.body, {
                 childList: true,
                 subtree: true,
-                attributes: true
+                attributes: false
             });
             folders = await this.getEagleFolderList().catch(err => {
-                    this._foldersPromise = null;
-                    return [];
-                });
+                this._foldersPromise = null;
+                return [];
+            });
         },
         detect: function(node) {
             let article = node.tagName == 'ARTICLE' && node || (node.tagName == 'LI' || node.tagName == 'DIV') && (node.querySelector('article') || node.closest('article'));
             //console.log("article",article)
-            if (article) this.addButtonTo(article);
+            if (article) {
+                this.addButtonTo(article);
+                document.getElementById('eagle-folder-select-floating')?.remove();
+            }
             let listitems = node.tagName == 'DIV' && node.getAttribute('role') == 'listitem' && [node] || node.tagName == 'DIV' && node.getAttribute('role') == 'list';
             //console.log(listitems)
             if (listitems) this.addButtonToMedia(listitems);
-            let media_list = node.tagName == 'DIV' && node.getAttribute('role') == 'listitem' && node.closest('div[id^="urt:photos"]');
+            let media_list = node.tagName == 'DIV' && node.querySelector('[role="list"]');
+            //console.log(media_list)
             if (media_list) this.addSelectToList(media_list);
             let photo = node.tagName == 'DIV' && node.getAttribute('data-testid') == 'swipe-to-dismiss' || node.tagName == 'MAIN' && node.getAttribute('role') == 'main' && node.querySelectorAll(".r-iyfy8q") || node.tagName == 'UL' && node.querySelectorAll(".r-deolkf");
             //console.log("photo",photo)
@@ -137,12 +141,11 @@ const TMD = (function() {
                 });
             };
 
-            // 1. 動作列下載按鈕
             if (media) {
-                const btn_group = article.querySelector('div[role="group"]:last-of-type, ul.tweet-actions, ul.tweet-detail-actions');
+                const btn_group = article.querySelector('div[role="group"]:last-of-type:has([data-engagement-action]), ul.tweet-actions, ul.tweet-detail-actions');
                 const actionTarget = btn_group
-                    ? Array.from(btn_group.querySelectorAll(':scope>div>div, li.tweet-action-item>a, li.tweet-detail-action-item>a, div:last-of-type')).pop()
-                    : null;
+                ? Array.from(btn_group.querySelectorAll(':scope>div>div, li.tweet-action-item>a, li.tweet-detail-action-item>a, div:last-of-type')).pop()
+                : null;
                 const btn_share = actionTarget?.parentNode;
 
                 if (btn_group && btn_share && !btn_group.querySelector('.tmd-down')) {
@@ -178,7 +181,6 @@ const TMD = (function() {
             }
             mark('3_action_bar_button');
 
-            // 2. 多圖貼文按鈕
             if (imgs.length > 1) {
                 const seenParents = new Set();
                 for (const img of imgs) {
@@ -213,25 +215,35 @@ const TMD = (function() {
 
             mark('5_await_folders');
 
-            if (folders.length > 0) {
-                const lastFolderId = GM_getValue('eagle_last_folder', '');
-                article.querySelectorAll('select.eagle-folder-select').forEach(select => {
-                    if (select.options.length > 0) return;
-                    const fragment = document.createDocumentFragment();
-                    for (const f of folders) {
-                        const option = document.createElement('option');
-                        option.value = f.id;
-                        option.textContent = f.name;
-                        if (f.id === lastFolderId) option.selected = true;
-                        fragment.appendChild(option);
-                    }
-                    select.appendChild(fragment);
-                });
-            }
+            const waitAndPopulateFolders = async () => {
+                const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+                while (typeof folders === 'undefined') {
+                    await sleep(20);
+                }
+
+                if (Array.isArray(folders) && folders.length > 0) {
+                    const lastFolderId = GM_getValue('eagle_last_folder', '');
+                    article.querySelectorAll('select.eagle-folder-select').forEach((select) => {
+                        if (select.options.length > 0) return;
+                        const fragment = document.createDocumentFragment();
+                        for (const f of folders) {
+                            const option = document.createElement('option');
+                            option.value = f.id;
+                            option.textContent = f.name;
+                            if (f.id === lastFolderId) option.selected = true;
+                            fragment.appendChild(option);
+                        }
+                        select.appendChild(fragment);
+                    });
+                }
+            };
+
+            waitAndPopulateFolders();
+
             mark('6_populate_select_options');
 
             const total = +(now() - t0).toFixed(2);
-            // 只紀錄異常慢的node
             if (total > 400) {
                 console.warn(`[addButtonTo slow] status_id=${status_id}, total=${total}ms`, marks);
             }
@@ -246,7 +258,7 @@ const TMD = (function() {
                 btn_down.innerHTML = '<div><div><svg viewBox="0 0 24 24" style="width: 18px; height: 18px;">' + this.svg + '</svg></div></div>';
                 btn_down.style.position = 'absolute';
                 btn_down.style.bottom = '10px';
-                btn_down.style.left = '10px';
+                btn_down.style.right = '10px';
                 btn_down.classList.add('tmd-down', 'tmd-media');
                 this.status(btn_down, is_exist ? 'completed' : 'download', is_exist ? lang.completed : lang.download);
                 let btn_nav = document.querySelector("a[href$='analytics']")?.parentElement;
@@ -259,7 +271,15 @@ const TMD = (function() {
                     this.clickDownload(btn_down, status_id, is_exist);
                 }
             }
-          );
+                             );
+            const undetectedItems = document.querySelectorAll('div[role="listitem"]:not([data-detected="true"])');
+            if (undetectedItems.length > 0) {
+                this.addButtonToMedia(undetectedItems);
+            }
+            const mediaList = document.querySelector('div[role="list"]');
+            if (mediaList && !document.getElementById('eagle-folder-select-floating')) {
+                this.addSelectToList(mediaList);
+            }
         },
         addButtonToFullScreen: async function(photo) {
             await Promise.all(photo.map(async (li, index) => {
@@ -320,14 +340,14 @@ const TMD = (function() {
                 if (img) img.appendChild(select);
             }));
         },
-        addSelectToList: async function(media_list) {
-            if (document.getElementById('eagle-folder-select-floating')) return;
-            this.addButtonToMedia(document.querySelectorAll("div[role='listitem']"));
-            let select = document.createElement("select");
-            select.id = "eagle-folder-select-floating";
+        addSelectToList: function(media_list) {
+            if (document.getElementById('eagle-folder-select-floating') || media_list == null) return;
+
+            const select = document.createElement('select');
+            select.id = 'eagle-folder-select-floating';
             Object.assign(select.style, {
                 position: 'fixed',
-                bottom: '100px',
+                bottom: '20px',
                 right: '100px',
                 zIndex: '100',
                 padding: '3px 5px',
@@ -344,27 +364,42 @@ const TMD = (function() {
                 pointerEvents: 'auto',
             });
 
-            folders.forEach(f => {
-                const option = document.createElement("option");
-                option.value = f.id;
-                option.textContent = f.name;
-                select.appendChild(option);
-            });
-
-            let lastFolderId = GM_getValue("eagle_last_folder", select.value || "");
-
-            Array.from(select.options).forEach(option => {
-                if (option.value === lastFolderId) option.selected = true;
-            });
-
-            select.onclick = e => {
-                e.preventDefault();
-                if (select.value !== "") {
-                    GM_setValue("eagle_last_folder", select.value);
+            if (Array.isArray(folders)) {
+                const fragment = document.createDocumentFragment();
+                for (const f of folders) {
+                    const option = document.createElement('option');
+                    option.value = f.id;
+                    option.textContent = f.name;
+                    fragment.appendChild(option);
                 }
-            };
-            if (document.getElementById('eagle-folder-select-floating')) return;
-            media_list.appendChild(select);
+                select.appendChild(fragment);
+            }
+
+            const lastFolderId = GM_getValue('eagle_last_folder', select.value || '');
+            for (const option of select.options) {
+                if (option.value === lastFolderId) {
+                    option.selected = true;
+                    break;
+                }
+            }
+
+            select.addEventListener('change', () => {
+                if (select.value !== '') {
+                    GM_setValue('eagle_last_folder', select.value);
+                }
+            });
+
+            (async () => {
+                const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                let container = document.querySelector('div[data-tm="content"]');
+                while (!container) {
+                    await sleep(20);
+                    container = document.querySelector('div[data-tm="content"]');
+                }
+                if (!document.getElementById('eagle-folder-select-floating')) {
+                    container.appendChild(select);
+                }
+            })();
         },
         getEagleFolderList: async function() {
             return new Promise(resolve => {
@@ -533,7 +568,6 @@ const TMD = (function() {
             let update_select_input = $element(update_select_label, 'input', 'float: left;', 'checkbox');
             update_select_input.checked = await GM_getValue('update_select', false);
             update_select_input.onchange = () => {
-                update_select = update_select_input.checked;
                 GM_setValue('update_select', update_select_input.checked);
             };
             let filename_div = $element(dialog, 'div', 'margin: 10px; border: 1px solid #ccc; border-radius: 5px;');
