@@ -17,7 +17,7 @@
 // @supportURL   https://github.com/Max46656/EverythingInGreasyFork/issues/new?template=bug_report.yml&labels=bug,userscript&title=kemono%20%E9%96%B1%E8%A6%BD%E5%A3%93%E7%B8%AE%E6%AA%94%E5%85%A7%E5%AE%B9
 // @license      MPL2.0
 //
-// @version      1.5.1
+// @version      1.6.1
 // @match        https://kemono.cr/*/user/*/post/*
 // @match        https://pawchive.tld/*/user/*/post/*
 // @require      https://unpkg.com/@zip.js/zip.js@2.7.53/dist/zip-full.min.js
@@ -41,7 +41,8 @@ class ZipImageExtractor {
       VIDEO_EXT: ['.mp4', '.webm','.avi', '.mkv', '.mov', '.ogv'],
       AUDIO_EXT: ['.mp3', '.ogg', '.wav', '.flac', '.m4a','.aac'],
       POLLING_INTERVAL: 500,
-      MAX_ATTEMPTS: 50
+      MAX_ATTEMPTS: 50,
+      REVOKE_OBJECT_URL: true
     };
     this.i18n = new I18n();
     this.processedElements = new WeakSet();
@@ -311,11 +312,12 @@ async unzipArchive(cache, btn, container, url) {
     const div = document.createElement('div');
     div.className = "post__thumbnail";
     const img = document.createElement('img');
+    img.loading = 'lazy';
     img.src = imageUrl;
     img.title = filename;
     img.style.maxWidth = "100%";
     img.style.display = "block";
-    img.onload = () => URL.revokeObjectURL(imageUrl);
+    if(this.CONFIG.REVOKE_OBJECT_URL) img.onload = () => URL.revokeObjectURL(imageUrl);
     div.appendChild(img);
     container.appendChild(div);
   }
@@ -336,7 +338,8 @@ async unzipArchive(cache, btn, container, url) {
     video.controls = true;
     video.style.maxWidth = "100%";
     video.style.display = "block";
-    video.onload = () => URL.revokeObjectURL(url);
+    video.loading = 'lazy';
+    if(this.CONFIG.REVOKE_OBJECT_URL) video.onload = () => URL.revokeObjectURL(url);
     div.appendChild(video);
     container.appendChild(div);
   }
@@ -357,7 +360,8 @@ async unzipArchive(cache, btn, container, url) {
     audio.controls = true;
     audio.style.width = "100%";
     audio.style.display = "block";
-    audio.onload = () => URL.revokeObjectURL(url);
+    audio.loading = 'lazy';
+    if(this.CONFIG.REVOKE_OBJECT_URL) audio.onload = () => URL.revokeObjectURL(url);
     div.appendChild(audio);
     container.appendChild(div);
   }
