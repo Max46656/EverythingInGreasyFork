@@ -17,7 +17,7 @@
 // @supportURL   https://github.com/Max46656/EverythingInGreasyFork/issues/new?template=bug_report.yml&labels=bug,userscript&title=kemono%20%E9%96%B1%E8%A6%BD%E5%A3%93%E7%B8%AE%E6%AA%94%E5%85%A7%E5%AE%B9
 // @license      MPL2.0
 //
-// @version      1.6.1
+// @version      1.7.0
 // @match        https://kemono.cr/*/user/*/post/*
 // @match        https://pawchive.tld/*/user/*/post/*
 // @require      https://unpkg.com/@zip.js/zip.js@2.7.53/dist/zip-full.min.js
@@ -198,11 +198,12 @@ class ZipImageExtractor {
    * @param {HTMLElement} container - 容器元素
    * @param {string} url - 原始 URL
    */
-async unzipArchive(cache, btn, container, url) {
+  async unzipArchive(cache, btn, container, url, isNested = false) {
     const lib = this.zipLib;
     const reader = new lib.ZipReader(
       new lib.Uint8ArrayReader(new Uint8Array(cache.buffer))
     );
+
     try {
       const entries = await reader.getEntries();
       const images = entries.filter(entry =>
@@ -214,51 +215,83 @@ async unzipArchive(cache, btn, container, url) {
       const audios = entries.filter(entry =>
         !entry.directory && this.CONFIG.AUDIO_EXT.some(ext => entry.filename.toLowerCase().endsWith(ext))
       );
-      const totalMedia = images.length + videos.length + audios.length;
-      if (totalMedia === 0) {
-        this.updateBtnState(btn, 'done', `🈳 ${this.i18n.t('no_media')}`);
+      const nestedZips = entries.filter(entry =>
+        !entry.directory && entry.filename.toLowerCase().endsWith('.zip')
+      );
+
+      const directMediaCount = images.length + videos.length + audios.length;
+      if (directMediaCount === 0 && nestedZips.length === 0) {
+        if (!isNested) {
+          this.updateBtnState(btn, 'done', `🈳 ${this.i18n.t('no_media')}`);
+        }
         return;
       }
-      const isEncrypted = [...images, ...videos, ...audios].some(e => e.encrypted);
+
+      const allTargetEntries = [...images, ...videos, ...audios, ...nestedZips];
+      const isEncrypted = allTargetEntries.some(e => e.encrypted);
       if (isEncrypted && !cache.password) {
         this.updateBtnState(btn, 'waiting', this.i18n.t('password_required'));
         this.createPasswordInput(btn, (pwd) => {
           cache.password = pwd;
-          this.unzipArchive(cache, btn, container, url);
+          this.unzipArchive(cache, btn, container, url, isNested);
         });
         return;
       }
-      let current = 0;
+
       const options = isEncrypted ? { password: cache.password } : undefined;
-      for (const entry of images) {
+      let current = 0;
+      const stepTotal = directMediaCount + nestedZips.length;
+
+      const updateProgress = () => {
         current++;
-        btn.innerText = `🉃 ${this.i18n.t('unzipping')} ${current}/${totalMedia}`;
+        btn.innerText = `🉃 ${this.i18n.t('unzipping')} ${current}/${stepTotal}`;
         this.updateBtnState(btn, 'loading', btn.innerText);
+      };
+
+      for (const entry of images) {
+        updateProgress();
         const blob = await entry.getData(new lib.BlobWriter(), options);
         this.renderImage(blob, entry.filename, container);
       }
+
       for (const entry of videos) {
-        current++;
-        btn.innerText = `🉃 ${this.i18n.t('unzipping')} ${current}/${totalMedia}`;
-        this.updateBtnState(btn, 'loading', btn.innerText);
+        updateProgress();
         const blob = await entry.getData(new lib.BlobWriter(), options);
         this.renderVideo(blob, entry.filename, container);
       }
+
       for (const entry of audios) {
-        current++;
-        btn.innerText = `🉃 ${this.i18n.t('unzipping')} ${current}/${totalMedia}`;
-        this.updateBtnState(btn, 'loading', btn.innerText);
+        updateProgress();
         const blob = await entry.getData(new lib.BlobWriter(), options);
         this.renderAudio(blob, entry.filename, container);
       }
-      this.updateBtnState(btn, 'done', `🉇 ${this.i18n.t('done')} (${totalMedia})`);
+
+      for (const zipEntry of nestedZips) {
+        updateProgress();
+        const zipBlob = await zipEntry.getData(new lib.BlobWriter(), options);
+        const nestedBuffer = await zipBlob.arrayBuffer();
+        const nestedCache = {
+          buffer: nestedBuffer,
+          password: cache.password
+        };
+        await this.unzipArchive(nestedCache, btn, container, url, true);
+      }
+
+      if (!isNested) {
+        const renderedCount = container.querySelectorAll('img, video, audio').length;
+        if (renderedCount === 0) {
+          this.updateBtnState(btn, 'done', `🈳 ${this.i18n.t('no_media')}`);
+        } else {
+          this.updateBtnState(btn, 'done', `🉇 ${this.i18n.t('done')} (${renderedCount})`);
+        }
+      }
     } catch (err) {
       if (err.message?.includes('password') || err.message?.includes('decrypt')) {
         this.updateBtnState(btn, 'error', `🉈 ${this.i18n.t('wrong_password')}`);
         cache.password = null;
         this.createPasswordInput(btn, (pwd) => {
           cache.password = pwd;
-          this.unzipArchive(cache, btn, container, url);
+          this.unzipArchive(cache, btn, container, url, isNested);
         });
       } else {
         console.error(`${this.CONFIG.LOG_PREFIX} 解壓錯誤:`, err);
@@ -266,7 +299,9 @@ async unzipArchive(cache, btn, container, url) {
       }
     } finally {
       await reader.close();
-      this.sortMediaByTitle();
+      if (!isNested) {
+        this.sortMediaByTitle();
+      }
     }
   }
 
