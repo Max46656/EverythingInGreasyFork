@@ -1,21 +1,21 @@
 // ==UserScript==
-// @name         手機版網址重新導向到電腦版
-// @name:en      Mobile to Desktop URL Redirect
-// @name:ja      モバイル版URLからデスクトップ版へのリダイレクト
-// @name:de      Umleitung von Mobil-URL zur Desktop-Version
-// @name:uk      Перенаправлення URL з мобільної на десктопну версію
-// @description  當載入手機版網頁時，若電腦版存在，則自動重新導向到電腦版網址。
-// @description:en When a mobile webpage is loaded, automatically redirects to the desktop version if it exists.
-// @description:ja モバイル版ウェブページが読み込まれた際、デスクトップ版が存在する場合、自動的にデスクトップ版のURLにリダイレクトします。
-// @description:de Wenn eine mobile Webseite geladen wird, wird automatisch zur Desktop-Version umgeleitet, falls diese existiert.
-// @description:uk Коли завантажується мобільна веб-сторінка, автоматично перенаправляє на десктопну версію, якщо вона існує。
+// @name         自訂網址重新導向
+// @name:en      Custom URL Redirect
+// @name:ja      カスタムURLリダイレクト
+// @name:de      Benutzerdefinierte URL-Umleitung
+// @name:uk      Кастомне перенаправлення URL
+// @description  以正規表達式自訂網址轉換規則，並依序套用符合的規則。內建常見手機版路徑模式（如 m.、/mobile/），可自動將手機版網址改為電腦版；亦可自行新增規則處理任意網址替換。支援網域黑名單與 SPA 路由。
+// @description:en Define custom URL rewrite rules with regular expressions and apply matching rules in order. Includes built-in mobile path patterns (e.g. m., /mobile/) so mobile URLs can be redirected to desktop versions; you can also add your own rules for any URL transformation. Supports domain blacklist and SPA routing.
+// @description:ja 正規表現でカスタムURL変換ルールを定義し、一致するルールを順に適用します。m. や /mobile/ など一般的なモバイル版パスを内蔵し、モバイルURLをデスクトップ版へ自動リダイレクト可能。任意のURL置換ルールも追加できます。ドメインブラックリストとSPAルーティングに対応。
+// @description:de Definieren Sie benutzerdefinierte URL-Umschreiberegeln mit regulären Ausdrücken und wenden Sie passende Regeln der Reihe nach an. Enthält eingebaute Mobilpfad-Muster (z. B. m., /mobile/), sodass Mobil-URLs zur Desktop-Version umgeleitet werden können; eigene Regeln für beliebige URL-Transformationen sind ebenfalls möglich. Unterstützt Domain-Blacklist und SPA-Routing.
+// @description:uk Визначайте власні правила перетворення URL за допомогою регулярних виразів і застосовуйте відповідні правила послідовно. Вбудовані поширені шляхи мобільної версії (напр. m., /mobile/) дозволяють автоматично перенаправляти мобільні URL на десктопну версію; також можна додавати власні правила для будь-яких замін. Підтримує чорний список доменів і SPA-маршрутизацію.
 //
 // @author       Max
 // @namespace    https://github.com/Max46656/EverythingInGreasyFork/tree/main/%E4%BF%AE%E8%A3%9C%E7%A8%8B%E5%BC%8F/Mobile%20to%20Desktop%20URL%20Redirect
 // @supportURL   https://github.com/Max46656/EverythingInGreasyFork/issues/new?template=bug_report.yml&labels=bug,userscript&title=%5B%E6%89%8B%E6%A9%9F%E7%89%88%E7%B6%B2%E5%9D%80%E9%87%8D%E6%96%B0%E5%B0%8E%E5%90%91%E5%88%B0%E9%9B%BB%E8%85%A6%E7%89%88%5D%20%E5%95%8F%E9%A1%8C%E5%9B%9E%E5%A0%B1
 // @license      MPL2.0
 //
-// @version      2.1.0
+// @version      2.1.1
 // @match        *://*/*
 // @icon         https://cdn-icons-png.flaticon.com/512/3559/3559356.png
 // @grant        GM_xmlhttpRequest
