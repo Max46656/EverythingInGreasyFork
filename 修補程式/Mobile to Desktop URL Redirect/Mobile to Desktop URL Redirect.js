@@ -15,7 +15,7 @@
 // @supportURL   https://github.com/Max46656/EverythingInGreasyFork/issues/new?template=bug_report.yml&labels=bug,userscript&title=%5B%E6%89%8B%E6%A9%9F%E7%89%88%E7%B6%B2%E5%9D%80%E9%87%8D%E6%96%B0%E5%B0%8E%E5%90%91%E5%88%B0%E9%9B%BB%E8%85%A6%E7%89%88%5D%20%E5%95%8F%E9%A1%8C%E5%9B%9E%E5%A0%B1
 // @license      MPL2.0
 //
-// @version      2.0.2
+// @version      2.1.0
 // @match        *://*/*
 // @icon         https://cdn-icons-png.flaticon.com/512/3559/3559356.png
 // @grant        GM_xmlhttpRequest
@@ -30,13 +30,25 @@
 // ==/UserScript==
 // @icon from Smashicons
 
+const LOG_PREFIX = `[${GM_info.script.name}]`;
+
+/**
+ * 規則管理器
+ *
+ * 儲存格式維持物件：{ [selector]: { match, replace } }
+ * - selector：正規表達式字串，用來測試目前 hostname 或完整 URL
+ * - 舊資料以 hostname 為 key 的規則可直接沿用（hostname 字串本身即可當正則使用）
+ * - 多條符合時，依 Object.entries 順序依序套用
+ */
 class SwitcherRuleManager {
     constructor() {
         this.blacklist = Array.isArray(GM_getValue("blacklist", []))
             ? GM_getValue("blacklist", [])
             : [];
-        const storedRules = GM_getValue("customRules", {});
-        this.customRules = storedRules && typeof storedRules === "object" ? storedRules : {};
+        const stored = GM_getValue("customRules", {});
+        this.customRules = stored && typeof stored === "object" && !Array.isArray(stored)
+            ? stored
+            : {};
     }
 
     saveBlacklist() {
@@ -72,35 +84,75 @@ class SwitcherRuleManager {
         return Boolean(hostname && this.blacklist.includes(hostname));
     }
 
-    upsertCustomRule(hostname, rule) {
-        if (!hostname || !rule) return;
-        this.customRules[hostname] = {
-            match: rule.match,
-            replace: rule.replace
+    /**
+     * 新增或更新規則（以 selector 為 key）
+     * @param {string} selector - 正規表達式字串（可對 hostname 或完整 URL 測試）
+     * @param {{match: string, replace: string}} rule
+     */
+    upsertCustomRule(selector, rule) {
+        if (!selector || !rule) return;
+        this.customRules[selector] = {
+            match: rule.match ?? "",
+            replace: rule.replace ?? ""
         };
         this.saveCustomRules();
     }
 
-    deleteCustomRule(hostname) {
-        if (!hostname || !this.customRules[hostname]) return false;
-        delete this.customRules[hostname];
+    /**
+     * 刪除規則
+     * @param {string} selector
+     * @returns {boolean}
+     */
+    deleteCustomRule(selector) {
+        if (!selector || !this.customRules[selector]) return false;
+        delete this.customRules[selector];
         this.saveCustomRules();
         return true;
     }
 
-    getCustomRule(hostname) {
-        return this.customRules[hostname] || null;
-    }
-
+    /**
+     * 取得所有規則（依儲存順序）
+     * @returns {Array<{selector: string, match: string, replace: string}>}
+     */
     getAllCustomRules() {
-        return Object.entries(this.customRules).map(([hostname, rule]) => ({
-            hostname,
+        return Object.entries(this.customRules).map(([selector, rule]) => ({
+            selector,
             match: rule?.match ?? "",
             replace: rule?.replace ?? ""
         }));
     }
+
+    /**
+     * 取得目前網址／hostname 符合的規則（依 Object.entries 順序）
+     * selector 會對 hostname 與完整 URL 各測試一次
+     * @param {string} url
+     * @param {string} hostname
+     * @returns {Array<{selector: string, match: string, replace: string}>}
+     */
+    getMatchingRules(url, hostname) {
+        const matched = [];
+        for (const [selector, rule] of Object.entries(this.customRules)) {
+            if (!selector) continue;
+            try {
+                const re = new RegExp(selector, "i");
+                if (re.test(hostname) || re.test(url)) {
+                    matched.push({
+                        selector,
+                        match: rule?.match ?? "",
+                        replace: rule?.replace ?? ""
+                    });
+                }
+            } catch (err) {
+                console.warn(`${LOG_PREFIX} 無效的規則 selector，已略過: ${selector}`, err);
+            }
+        }
+        return matched;
+    }
 }
 
+/**
+ * 設定介面
+ */
 class DesktopSwitcherUI {
     constructor(switcher, ruleManager) {
         this.switcher = switcher;
@@ -121,16 +173,16 @@ class DesktopSwitcherUI {
                 customRulesSection: "自訂規則列表",
                 noCustomRules: "尚無自訂規則。",
                 addRuleSection: "新增自訂規則",
-                hostname: "網域（Hostname）：",
+                selector: "選擇器（Regex，對 hostname 或完整 URL）：",
                 matchPattern: "比對模式（Regex 字串）：",
                 replaceValue: "替換字串：",
                 addRule: "新增規則",
                 save: "儲存",
                 delete: "刪除",
                 invalidRegex: "無效的正則表達式",
-                missingFields: "請填寫完整的比對模式與替換字串"
+                missingFields: "請填寫選擇器、比對模式與替換字串"
             },
-            "en": {
+            en: {
                 title: "Desktop Redirect Settings",
                 currentHost: "Current Host:",
                 blacklistSection: "Blacklist",
@@ -141,14 +193,14 @@ class DesktopSwitcherUI {
                 customRulesSection: "Custom Rules",
                 noCustomRules: "No custom rules configured.",
                 addRuleSection: "Add Custom Rule",
-                hostname: "Hostname:",
+                selector: "Selector (Regex for hostname or full URL):",
                 matchPattern: "Match Pattern (Regex String):",
                 replaceValue: "Replacement String:",
                 addRule: "Add Rule",
                 save: "Save",
                 delete: "Delete",
                 invalidRegex: "Invalid regular expression",
-                missingFields: "Please enter both match pattern and replacement string"
+                missingFields: "Please fill in selector, match pattern and replacement string"
             }
         };
     }
@@ -162,9 +214,16 @@ class DesktopSwitcherUI {
         return this.i18n[this.getLanguage()].title;
     }
 
-    validatePattern(matchString) {
+    /**
+     * 驗證正則字串是否合法
+     * @param {string} matchString
+     * @param {boolean} [allowEmpty=false]
+     * @returns {boolean}
+     */
+    validatePattern(matchString, allowEmpty = false) {
         const t = this.i18n[this.getLanguage()];
-        if (!matchString || !matchString.trim()) {
+        if (!matchString || !String(matchString).trim()) {
+            if (allowEmpty) return true;
             alert(t.missingFields);
             return false;
         }
@@ -192,17 +251,19 @@ class DesktopSwitcherUI {
 
         const container = document.createElement("div");
         container.id = this.menuId;
-        container.style.position = "fixed";
-        container.style.top = "10px";
-        container.style.right = "10px";
-        container.style.background = "rgb(36, 36, 36)";
-        container.style.color = "rgb(204, 204, 204)";
-        container.style.border = "1px solid rgb(80, 80, 80)";
-        container.style.padding = "10px";
-        container.style.zIndex = "2147483647";
-        container.style.width = "380px";
-        container.style.maxWidth = "92vw";
-        container.style.boxShadow = "0 0 12px rgba(0,0,0,0.6)";
+        container.style.cssText = [
+            "position:fixed",
+            "top:10px",
+            "right:10px",
+            "background:rgb(36,36,36)",
+            "color:rgb(204,204,204)",
+            "border:1px solid rgb(80,80,80)",
+            "padding:10px",
+            "z-index:2147483647",
+            "width:400px",
+            "max-width:92vw",
+            "box-shadow:0 0 12px rgba(0,0,0,0.6)"
+        ].join(";");
 
         container.innerHTML = `
             <style>
@@ -288,6 +349,7 @@ class DesktopSwitcherUI {
                     padding: 6px 8px;
                     margin: 5px 0;
                     border-radius: 3px;
+                    word-break: break-all;
                 }
                 #${this.menuId} .ds-rule-body {
                     padding: 6px 8px;
@@ -319,8 +381,8 @@ class DesktopSwitcherUI {
                 <div id="dsRulesContainer"></div>
 
                 <h4>${t.addRuleSection}</h4>
-                <label>${t.hostname}</label>
-                <input type="text" id="dsNewHostname" value="${currentHost}">
+                <label>${t.selector}</label>
+                <input type="text" id="dsNewSelector" value="${currentHost}" placeholder="m\\.example\\.com 或 ^m\\.">
                 <label>${t.matchPattern}</label>
                 <input type="text" id="dsNewMatch" placeholder="://m\\.">
                 <label>${t.replaceValue}</label>
@@ -350,18 +412,19 @@ class DesktopSwitcherUI {
         });
 
         document.getElementById("dsAddRuleBtn").addEventListener("click", () => {
-            const hostInput = document.getElementById("dsNewHostname");
+            const selectorInput = document.getElementById("dsNewSelector");
             const matchInput = document.getElementById("dsNewMatch");
             const replaceInput = document.getElementById("dsNewReplace");
 
-            const targetHost = (hostInput.value || window.location.hostname).trim();
+            const selectorVal = (selectorInput.value || "").trim();
             const matchVal = matchInput.value;
             const replaceVal = replaceInput.value;
 
-            if (!targetHost || !this.validatePattern(matchVal)) return;
-            if (replaceVal === undefined || replaceVal === null) return;
+            if (!this.validatePattern(selectorVal)) return;
+            if (!this.validatePattern(matchVal)) return;
+            // replace 允許空字串
 
-            this.ruleManager.upsertCustomRule(targetHost, {
+            this.ruleManager.upsertCustomRule(selectorVal, {
                 match: matchVal,
                 replace: replaceVal
             });
@@ -414,34 +477,53 @@ class DesktopSwitcherUI {
 
         rules.forEach((rule, index) => {
             const wrapper = document.createElement("div");
+            const headerId = `dsRuleHeader${index}`;
+            const bodyId = `dsRuleBody${index}`;
+            const selectorId = `dsSelector${index}`;
+            const matchId = `dsMatch${index}`;
+            const replaceId = `dsReplace${index}`;
+            const saveId = `dsSaveRule${index}`;
+            const deleteId = `dsDeleteRule${index}`;
+
+            // 編輯時若改了 selector，舊 key 要刪除再寫新 key
+            const originalSelector = rule.selector;
+
             wrapper.innerHTML = `
-                <div class="ds-rule-header" id="dsRuleHeader${index}">
-                    <strong>${rule.hostname}</strong>
+                <div class="ds-rule-header" id="${headerId}">
+                    <strong>${this.escapeHtml(rule.selector) || "(empty)"}</strong>
                 </div>
-                <div class="ds-rule-body" id="dsRuleBody${index}" style="display: none;">
+                <div class="ds-rule-body" id="${bodyId}" style="display: none;">
+                    <label>${t.selector}</label>
+                    <input type="text" id="${selectorId}" value="${this.escapeAttr(rule.selector)}">
                     <label>${t.matchPattern}</label>
-                    <input type="text" id="dsMatch${index}" value="${rule.match}">
+                    <input type="text" id="${matchId}" value="${this.escapeAttr(rule.match)}">
                     <label>${t.replaceValue}</label>
-                    <input type="text" id="dsReplace${index}" value="${rule.replace}">
+                    <input type="text" id="${replaceId}" value="${this.escapeAttr(rule.replace)}">
                     <div class="ds-row-inline">
-                        <button id="dsSaveRule${index}">${t.save}</button>
-                        <button id="dsDeleteRule${index}">${t.delete}</button>
+                        <button id="${saveId}">${t.save}</button>
+                        <button id="${deleteId}">${t.delete}</button>
                     </div>
                 </div>
             `;
             container.appendChild(wrapper);
 
-            document.getElementById(`dsRuleHeader${index}`).addEventListener("click", () => {
-                const body = document.getElementById(`dsRuleBody${index}`);
+            document.getElementById(headerId).addEventListener("click", () => {
+                const body = document.getElementById(bodyId);
                 body.style.display = body.style.display === "none" ? "block" : "none";
             });
 
-            document.getElementById(`dsSaveRule${index}`).addEventListener("click", () => {
-                const matchVal = document.getElementById(`dsMatch${index}`).value;
-                const replaceVal = document.getElementById(`dsReplace${index}`).value;
+            document.getElementById(saveId).addEventListener("click", () => {
+                const selectorVal = (document.getElementById(selectorId).value || "").trim();
+                const matchVal = document.getElementById(matchId).value;
+                const replaceVal = document.getElementById(replaceId).value;
+                if (!this.validatePattern(selectorVal)) return;
                 if (!this.validatePattern(matchVal)) return;
 
-                this.ruleManager.upsertCustomRule(rule.hostname, {
+                // selector 變更時，刪除舊 key 再寫入新 key
+                if (selectorVal !== originalSelector) {
+                    this.ruleManager.deleteCustomRule(originalSelector);
+                }
+                this.ruleManager.upsertCustomRule(selectorVal, {
                     match: matchVal,
                     replace: replaceVal
                 });
@@ -449,14 +531,42 @@ class DesktopSwitcherUI {
                 this.switcher.evaluateRoute();
             });
 
-            document.getElementById(`dsDeleteRule${index}`).addEventListener("click", () => {
-                this.ruleManager.deleteCustomRule(rule.hostname);
+            document.getElementById(deleteId).addEventListener("click", () => {
+                this.ruleManager.deleteCustomRule(originalSelector);
                 this.renderRules();
             });
         });
     }
+
+    /**
+     * 轉義 HTML 文字內容
+     * @param {string} str
+     * @returns {string}
+     */
+    escapeHtml(str) {
+        return String(str ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+    }
+
+    /**
+     * 轉義 attribute 值
+     * @param {string} str
+     * @returns {string}
+     */
+    escapeAttr(str) {
+        return String(str ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/"/g, "&quot;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;");
+    }
 }
 
+/**
+ * 主切換邏輯
+ */
 class DesktopSwitcher {
     constructor() {
         this.url = window.location.href;
@@ -468,6 +578,7 @@ class DesktopSwitcher {
         this.checkToken = 0;
         this.lastCheckedUrl = "";
 
+        // 內建手機版常見模式（當沒有符合的自訂規則時使用）
         this.mobilePatterns = [
             { match: /:\/\/m\./, replace: "://" },
             { match: /\/m\//, replace: "/" },
@@ -477,7 +588,7 @@ class DesktopSwitcher {
             { match: /\?view=mobile(&|$)/, replace: "?" },
             { match: /&view=mobile/, replace: "" },
             { match: /\?device=mobile(&|$)/, replace: "?" },
-            { match: /&device=mobile/, replace: "" },
+            { match: /&device=mobile/, replace: "" }
         ];
 
         this.registerMenu();
@@ -524,7 +635,7 @@ class DesktopSwitcher {
         const message = this.ruleManager.blacklist.length
             ? this.ruleManager.blacklist.join("\n")
             : "（空）";
-        console.log(`目前黑名單：\n${message}`);
+        console.log(`${LOG_PREFIX} 目前黑名單：\n${message}`);
     }
 
     updateBlacklist(add, hostname, desktopUrl) {
@@ -532,15 +643,15 @@ class DesktopSwitcher {
             if (!targetHost) return;
             if (add) {
                 if (this.ruleManager.addToBlacklist(targetHost)) {
-                    console.log(`已將 ${targetHost} 加入黑名單`);
+                    console.log(`${LOG_PREFIX} 已將 ${targetHost} 加入黑名單`);
                 } else {
-                    console.warn(`${targetHost} 已在黑名單中`);
+                    console.warn(`${LOG_PREFIX} ${targetHost} 已在黑名單中`);
                 }
             } else {
                 if (this.ruleManager.removeFromBlacklist(targetHost)) {
-                    console.log(`已將 ${targetHost} 從黑名單移除`);
+                    console.log(`${LOG_PREFIX} 已將 ${targetHost} 從黑名單移除`);
                 } else {
-                    console.warn(`${targetHost} 不在黑名單中`);
+                    console.warn(`${LOG_PREFIX} ${targetHost} 不在黑名單中`);
                 }
             }
             this.ui.renderBlacklist();
@@ -557,7 +668,7 @@ class DesktopSwitcher {
                 applyChange(finalHostname);
             },
             (errorMessage) => {
-                console.error(`無法${add ? "加入" : "移除"}黑名單: ${errorMessage}`);
+                console.error(`${LOG_PREFIX} 無法${add ? "加入" : "移除"}黑名單: ${errorMessage}`);
                 applyChange(hostname);
             }
         );
@@ -575,68 +686,100 @@ class DesktopSwitcher {
                         const urlObj = new URL(finalUrl);
                         onSuccess(finalUrl, urlObj.hostname);
                     } catch (error) {
-                        console.error(`無效的 URL: ${finalUrl}, 錯誤: ${error.message}`);
+                        console.error(`${LOG_PREFIX} 無效的 URL: ${finalUrl}, 錯誤: ${error.message}`);
                         onFailure(`無效的 URL 格式: ${finalUrl}`);
                     }
                 } else {
-                    console.error(`請求失敗，狀態碼: ${response.status}, URL: ${desktopUrl}`);
+                    console.error(`${LOG_PREFIX} 請求失敗，狀態碼: ${response.status}, URL: ${desktopUrl}`);
                     onFailure(`無法訪問電腦版，狀態碼: ${response.status}`);
                 }
             },
             onerror: () => {
-                console.error(`網絡錯誤，URL: ${desktopUrl}`);
+                console.error(`${LOG_PREFIX} 網絡錯誤，URL: ${desktopUrl}`);
                 onFailure("網絡錯誤，無法完成請求");
             },
             ontimeout: () => {
-                console.error(`請求超時，URL: ${desktopUrl}`);
+                console.error(`${LOG_PREFIX} 請求超時，URL: ${desktopUrl}`);
                 onFailure("請求超時，無法訪問電腦版");
             }
         });
     }
 
+    /**
+     * 將字串或 RegExp 轉成 RegExp
+     * @param {string|RegExp} rawMatch
+     * @returns {RegExp|null}
+     */
     compileMatchPattern(rawMatch) {
         if (rawMatch instanceof RegExp) return rawMatch;
         if (typeof rawMatch !== "string" || !rawMatch) return null;
-        return new RegExp(rawMatch);
+        try {
+            return new RegExp(rawMatch);
+        } catch (err) {
+            console.error(`${LOG_PREFIX} 無法編譯正則: ${rawMatch}`, err);
+            return null;
+        }
     }
 
+    /**
+     * 依序套用一組 pattern 到 URL
+     * @param {string} targetUrl
+     * @param {Array<{match: string|RegExp, replace: string}>} patterns
+     * @returns {string}
+     */
     applyPatternList(targetUrl, patterns) {
         let resultUrl = targetUrl;
         for (const pattern of patterns) {
             const regex = this.compileMatchPattern(pattern.match);
             if (regex && regex.test(resultUrl)) {
-                console.log(`符合路由/手機版模式: ${regex}`);
+                console.log(`${LOG_PREFIX} 符合模式: ${regex}`);
                 resultUrl = resultUrl.replace(regex, pattern.replace);
             }
         }
         return resultUrl;
     }
 
+    /**
+     * 計算對應的電腦版網址
+     * 優先順序：
+     * 1. activeRouteRule.transforms（SPA 路由）
+     * 2. 所有 selector 符合的自訂規則（依 Object.entries 順序依序套用）
+     * 3. 內建 mobilePatterns
+     * @returns {string|null}
+     */
     getDesktopUrl() {
         this.syncLocationState();
         let tempUrl = this.url;
 
+        // 1. SPA / 動態路由規則
         if (this.activeRouteRule && Array.isArray(this.activeRouteRule.transforms)) {
             tempUrl = this.applyPatternList(tempUrl, this.activeRouteRule.transforms);
             if (tempUrl !== this.url) return tempUrl;
         }
 
-        const customPattern = this.ruleManager.getCustomRule(this.hostname);
-        if (customPattern) {
-            console.log(`應用自訂規則於: ${this.hostname}, match=${customPattern.match}`);
-            try {
-                const regex = this.compileMatchPattern(customPattern.match);
-                if (regex) {
-                    tempUrl = tempUrl.replace(regex, customPattern.replace);
-                    if (tempUrl !== this.url) return tempUrl;
+        // 2. 自訂規則（selector 符合者，依序套用）
+        const matchingRules = this.ruleManager.getMatchingRules(this.url, this.hostname);
+        if (matchingRules.length > 0) {
+            console.log(`${LOG_PREFIX} 找到 ${matchingRules.length} 條符合的自訂規則`);
+            for (const rule of matchingRules) {
+                console.log(`${LOG_PREFIX} 套用規則 selector=${rule.selector}, match=${rule.match}`);
+                try {
+                    const regex = this.compileMatchPattern(rule.match);
+                    if (regex) {
+                        const next = tempUrl.replace(regex, rule.replace);
+                        if (next !== tempUrl) {
+                            tempUrl = next;
+                        }
+                    }
+                } catch (error) {
+                    console.error(`${LOG_PREFIX} 套用自訂規則失敗: ${error.message}`);
                 }
-            } catch (error) {
-                console.error(`應用自訂規則失敗: ${error.message}`);
             }
-        } else {
-            tempUrl = this.applyPatternList(tempUrl, this.mobilePatterns);
+            if (tempUrl !== this.url) return tempUrl;
         }
 
+        // 3. 內建手機版模式
+        tempUrl = this.applyPatternList(this.url, this.mobilePatterns);
         return tempUrl !== this.url ? tempUrl : null;
     }
 
@@ -658,7 +801,7 @@ class DesktopSwitcher {
 
         const isStale = () => currentToken !== this.checkToken;
 
-        console.log(`嘗試解析 canonical tag: ${this.url}`);
+        console.log(`${LOG_PREFIX} 嘗試解析 canonical tag: ${this.url}`);
         GM_xmlhttpRequest({
             method: "GET",
             url: this.url,
@@ -673,52 +816,52 @@ class DesktopSwitcher {
                         try {
                             const canonicalHostname = new URL(canonical.href).hostname;
                             if (this.ruleManager.isBlacklisted(canonicalHostname)) {
-                                console.warn(`阻止重新導向，黑名單域名: ${canonicalHostname}`);
+                                console.warn(`${LOG_PREFIX} 阻止重新導向，黑名單域名: ${canonicalHostname}`);
                                 return;
                             }
-                            console.log(`找到 canonical URL: ${canonical.href}`);
+                            console.log(`${LOG_PREFIX} 找到 canonical URL: ${canonical.href}`);
                             window.location.replace(canonical.href);
                             return;
                         } catch (error) {
-                            console.error(`無效的 canonical URL: ${canonical.href}, 錯誤: ${error.message}`);
+                            console.error(`${LOG_PREFIX} 無效的 canonical URL: ${canonical.href}, 錯誤: ${error.message}`);
                         }
                     } else {
-                        console.warn(`未找到有效 canonical tag，嘗試模式符合`);
+                        console.warn(`${LOG_PREFIX} 未找到有效 canonical tag，嘗試模式符合`);
                     }
                 } else {
-                    console.error(`無法載入頁面內容: ${response.status}`);
+                    console.error(`${LOG_PREFIX} 無法載入頁面內容: ${response.status}`);
                 }
                 tryPatternMatch();
             },
             onerror: () => {
                 if (isStale()) return;
-                console.error(`網絡錯誤: ${this.url}`);
+                console.error(`${LOG_PREFIX} 網絡錯誤: ${this.url}`);
                 tryPatternMatch();
             },
             ontimeout: () => {
                 if (isStale()) return;
-                console.error(`請求超時: ${this.url}`);
+                console.error(`${LOG_PREFIX} 請求超時: ${this.url}`);
                 tryPatternMatch();
             }
         });
 
         const tryPatternMatch = () => {
             if (isStale()) return;
-            console.log(`嘗試切換到電腦版網址: ${desktopUrl}`);
+            console.log(`${LOG_PREFIX} 嘗試切換到電腦版網址: ${desktopUrl}`);
             this.checkDesktopUrl(
                 desktopUrl,
                 (finalUrl, finalHostname) => {
                     if (isStale()) return;
                     if (this.ruleManager.isBlacklisted(finalHostname)) {
-                        console.warn(`阻止重新導向，黑名單域名: ${finalHostname}`);
+                        console.warn(`${LOG_PREFIX} 阻止重新導向，黑名單域名: ${finalHostname}`);
                         return;
                     }
-                    console.log(`正在重新導向到電腦版: ${finalUrl}`);
+                    console.log(`${LOG_PREFIX} 正在重新導向到電腦版: ${finalUrl}`);
                     window.location.replace(finalUrl);
                 },
                 (errorMessage) => {
                     if (isStale()) return;
-                    console.error(`無法切換到電腦版: ${errorMessage}`);
+                    console.error(`${LOG_PREFIX} 無法切換到電腦版: ${errorMessage}`);
                 }
             );
         };
